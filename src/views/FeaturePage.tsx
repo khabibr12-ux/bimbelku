@@ -29,15 +29,14 @@ export async function FeaturePage({ title, description }: { title: string; descr
           <p>{description}</p>
         </div>
       </div>
-      {isStudentList && data.canCreateStudent ? <StudentManagementForm /> : null}
       {isStudentList && data.registrationPayments?.length ? (
         <PaymentReviewQueue title="Verifikasi pembayaran pendaftaran murid baru" payments={data.registrationPayments} />
       ) : null}
       {isStudentList ? (
         <StudentRosterTable
-          columns={data.columns}
-          rows={data.rows}
+          students={data.studentRoster ?? []}
           emptyMessage={data.emptyMessage}
+          canManage={Boolean(data.canCreateStudent)}
         />
       ) : null}
       {data.paymentWorkflow ? <PaymentWorkflow {...data.paymentWorkflow} /> : null}

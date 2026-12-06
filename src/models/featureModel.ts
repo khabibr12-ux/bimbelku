@@ -5,13 +5,40 @@ import { tryoutModel } from "@/models/tryoutModel";
 import { auditModel } from "@/models/auditModel";
 
 export const featureModel = {
+  studentRoster() {
+    return prisma.student.findMany({
+      select: {
+        id: true,
+        name: true,
+        parent: true,
+        phone: true,
+        family: { select: { name: true } },
+        level: true,
+        grade: true,
+        program: true,
+        status: true,
+        joined: true,
+        registrationPaid: true,
+        shirtDelivered: true,
+        moduleDelivered: true,
+        intensiveEnrolled: true,
+        user: { select: { username: true } },
+      },
+      orderBy: { name: "asc" },
+    });
+  },
+
   students(scope: { studentId?: string; tutorId?: string } = {}) {
     const where: Prisma.StudentWhereInput = {};
     if (scope.studentId) where.id = scope.studentId;
     if (scope.tutorId) where.schedules = { some: { schedule: { tutorId: scope.tutorId } } };
     return prisma.student.findMany({
       where,
-      include: { family: true, schedules: { include: { schedule: true } } },
+      include: {
+        family: true,
+        schedules: { include: { schedule: true } },
+        user: { select: { username: true } },
+      },
       orderBy: { name: "asc" },
     });
   },

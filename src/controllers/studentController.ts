@@ -1,4 +1,4 @@
-import { SchoolLevel, StudentStatus } from "@prisma/client";
+import { Prisma, SchoolLevel, StudentStatus } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 
@@ -18,11 +18,41 @@ const createStudentSchema = z.object({
   moduleDelivered: z.boolean().optional().default(false),
 }).strict();
 
+const updateStudentSchema = z.object({
+  id: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(2).max(100).optional(),
+  parent: z.string().trim().min(2).max(100).optional(),
+  phone: z.string().trim().max(24).refine(value => {
+    const digits = value.replace(/\D/g, "");
+    return digits.length >= 8 && digits.length <= 15;
+  }).optional(),
+  level: z.enum(["SD", "SMP"]).optional(),
+  grade: z.coerce.number().int().min(4).max(9).optional(),
+  status: z.enum(["Calon", "Aktif", "Nonaktif sementara", "Lulus"]).optional(),
+  intensiveEnrolled: z.boolean().optional(),
+  shirtDelivered: z.boolean().optional(),
+  moduleDelivered: z.boolean().optional(),
+}).strict().refine(data => Object.keys(data).some(key => key !== "id"), {
+  message: "Pilih minimal satu data yang akan diubah.",
+});
+
 const statusMap: Record<string, StudentStatus> = {
   Calon: StudentStatus.CANDIDATE,
   Aktif: StudentStatus.ACTIVE,
   "Nonaktif sementara": StudentStatus.TEMPORARY_INACTIVE,
   Lulus: StudentStatus.GRADUATED,
+};
+
+const statusLabels: Record<string, string> = {
+  status: "status",
+  name: "nama",
+  parent: "orang tua/wali",
+  phone: "nomor telepon",
+  level: "jenjang",
+  grade: "kelas",
+  intensiveEnrolled: "program intensif",
+  shirtDelivered: "status penyerahan kaos",
+  moduleDelivered: "status penyerahan modul",
 };
 
 function badRequest(message: string) {
@@ -74,6 +104,77 @@ export const studentController = {
         },
         include: { family: true },
       });
+    }, { isolationLevel: "Serializable", maxWait: 10_000, timeout: 15_000 });
+  },
+
+  async update(input: unknown, actor: { id: string; username: string }) {
+    const parsed = updateStudentSchema.safeParse(input);
+    if (!parsed.success) throw badRequest("Data perubahan murid tidak valid. Periksa kembali isian yang diubah.");
+    const data = parsed.data;
+
+    return prisma.$transaction(async tx => {
+      const current = await tx.student.findUnique({
+        where: { id: data.id },
+        select: {
+          id: true,
+          familyId: true,
+          level: true,
+          grade: true,
+          intensiveEnrolled: true,
+        },
+      });
+      if (!current) throw Object.assign(new Error("Data murid tidak ditemukan."), { status: 404 });
+
+      const level = data.level ?? current.level;
+      const grade = data.grade ?? Number(current.grade);
+      const intensiveEnrolled = data.intensiveEnrolled ?? current.intensiveEnrolled;
+      if ((level === SchoolLevel.SD && (grade < 4 || grade > 6)) ||
+          (level === SchoolLevel.SMP && (grade < 7 || grade > 9))) {
+        throw badRequest("Kelas tidak sesuai jenjang. SD hanya kelas 4–6 dan SMP kelas 7–9.");
+      }
+      if (intensiveEnrolled && !((level === SchoolLevel.SD && grade === 6) || (level === SchoolLevel.SMP && grade === 9))) {
+        throw badRequest("Program intensif hanya tersedia untuk kelas 6 SD atau kelas 9 SMP.");
+      }
+
+      if (data.parent !== undefined || data.phone !== undefined) {
+        await tx.family.update({
+          where: { id: current.familyId },
+          data: {
+            ...(data.parent !== undefined ? { name: data.parent } : {}),
+            ...(data.phone !== undefined ? { phone: data.phone } : {}),
+          },
+        });
+      }
+
+      const updateData: Prisma.StudentUpdateInput = {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.parent !== undefined ? { parent: data.parent } : {}),
+        ...(data.phone !== undefined ? { phone: data.phone } : {}),
+        ...(data.level !== undefined ? { level } : {}),
+        ...(data.grade !== undefined ? { grade: String(data.grade) } : {}),
+        ...(data.level !== undefined ? { program: `Reguler ${level}` } : {}),
+        ...(data.status !== undefined ? { status: statusMap[data.status] } : {}),
+        ...(data.intensiveEnrolled !== undefined ? { intensiveEnrolled: data.intensiveEnrolled } : {}),
+        ...(data.shirtDelivered !== undefined ? { shirtDelivered: data.shirtDelivered } : {}),
+        ...(data.moduleDelivered !== undefined ? { moduleDelivered: data.moduleDelivered } : {}),
+      };
+      const student = await tx.student.update({
+        where: { id: current.id },
+        data: updateData,
+        include: { family: true, user: { select: { username: true } } },
+      });
+      const changedFields = Object.keys(data)
+        .filter(key => key !== "id")
+        .map(key => statusLabels[key] ?? key);
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.id,
+          actorName: actor.username,
+          action: "Data murid diperbarui",
+          details: `${student.id} · ${changedFields.join(", ")}`,
+        },
+      });
+      return student;
     }, { isolationLevel: "Serializable", maxWait: 10_000, timeout: 15_000 });
   },
 };

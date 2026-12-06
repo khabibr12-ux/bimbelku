@@ -7,6 +7,23 @@ export type FeaturePageData = {
   columns: string[];
   rows: string[][];
   emptyMessage: string;
+  studentRoster?: Array<{
+    id: string;
+    name: string;
+    parent: string;
+    phone: string;
+    familyName: string;
+    level: "SD" | "SMP";
+    grade: string;
+    program: string;
+    status: string;
+    joined: string;
+    registrationPaid: boolean;
+    shirtDelivered: boolean;
+    moduleDelivered: boolean;
+    intensiveEnrolled: boolean;
+    username: string | null;
+  }>;
   summary?: Array<{ label: string; value: string }>;
   canCreateStudent?: boolean;
   canCreateTutor?: boolean;
@@ -121,15 +138,20 @@ export const featureController = {
       assertAllowed(user.role, [Role.TUTOR], title);
     } else if (title === "Pengaturan Sistem") {
       assertAllowed(user.role, [Role.SUPER_ADMIN], title);
+    } else if (title === "Data Murid" || title === "Daftar Peserta") {
+      assertAllowed(user.role, managementRoles, title);
     } else if (["Keuangan", "Laporan", "Laporan Akademik"].includes(title) && user.role === Role.STUDENT) {
       assertAllowed(user.role, managementRoles, title);
     }
 
     if (["Data Murid", "Daftar Peserta", "Murid Binaan", "Profil Saya"].includes(title)) {
+      const isManagementRoster = ["Data Murid", "Daftar Peserta"].includes(title);
       const [students, pendingRegistrationPayments] = await Promise.all([
-        featureModel.students(
-          title === "Profil Saya" ? studentScope : user.role === Role.TUTOR ? tutorScope : studentScope,
-        ),
+        isManagementRoster
+          ? featureModel.studentRoster()
+          : featureModel.students(
+              title === "Profil Saya" ? studentScope : user.role === Role.TUTOR ? tutorScope : studentScope,
+            ),
         user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN
           ? featureModel.pendingRegistrationPayments()
           : Promise.resolve([]),
@@ -146,6 +168,23 @@ export const featureController = {
           student.phone || "—",
         ]),
         emptyMessage: noRecords("murid"),
+        studentRoster: isManagementRoster ? students.map(student => ({
+          id: student.id,
+          name: student.name,
+          parent: student.parent,
+          phone: student.phone,
+          familyName: student.family.name,
+          level: student.level,
+          grade: student.grade,
+          program: student.program,
+          status: student.status,
+          joined: student.joined.toISOString(),
+          registrationPaid: student.registrationPaid,
+          shirtDelivered: student.shirtDelivered,
+          moduleDelivered: student.moduleDelivered,
+          intensiveEnrolled: student.intensiveEnrolled,
+          username: student.user?.username ?? null,
+        })) : undefined,
         canCreateStudent: ["Data Murid", "Daftar Peserta"].includes(title) && (user.role === Role.SUPER_ADMIN || user.role === Role.ADMIN),
         registrationPayments: pendingRegistrationPayments.map(payment => ({
           id: payment.id,

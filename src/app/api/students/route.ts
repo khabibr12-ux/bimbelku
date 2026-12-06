@@ -38,3 +38,13 @@ export async function POST(request: NextRequest) {
     return failure(error, "Gagal membuat murid.");
   }
 }
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const user = await requireUser(["SUPER_ADMIN", "ADMIN"]);
+    const student = await studentController.update(await request.json(), user);
+    return NextResponse.json({ student });
+  } catch (error) {
+    return failure(error, "Gagal mengubah data murid.");
+  }
+}
